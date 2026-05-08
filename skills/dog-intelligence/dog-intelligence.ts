@@ -84,22 +84,27 @@ async function get(path: string): Promise<{ ok: boolean; status: number; data: u
   }
 }
 
-async function fetchMultiple(paths: string[]): Promise<Record<string, unknown>> {
+interface FetchMultipleResult {
+  data: Record<string, unknown>;
+  rateLimited?: { path: string; retryAfter: number };
+}
+
+async function fetchMultiple(paths: string[]): Promise<FetchMultipleResult> {
   const results = await Promise.allSettled(paths.map((p) => get(p)));
-  const output: Record<string, unknown> = {};
+  const data: Record<string, unknown> = {};
+  let rateLimited: FetchMultipleResult["rateLimited"];
   for (let i = 0; i < paths.length; i++) {
     const r = results[i];
     if (r.status === "fulfilled") {
-      if (r.value.status === 429) {
-        out("blocked", "rate_limited", { retry_after_seconds: r.value.retryAfter ?? 60 }, `Rate limited on ${paths[i]}. Retry after ${r.value.retryAfter ?? 60}s.`);
-        process.exit(0);
+      if (r.value.status === 429 && !rateLimited) {
+        rateLimited = { path: paths[i], retryAfter: r.value.retryAfter ?? 60 };
       }
-      output[paths[i]] = r.value.ok ? r.value.data : null;
+      data[paths[i]] = r.value.ok ? r.value.data : null;
     } else {
-      output[paths[i]] = null;
+      data[paths[i]] = null;
     }
   }
-  return output;
+  return { data, rateLimited };
 }
 
 // --- Commands ---
@@ -128,10 +133,11 @@ async function doctor(): Promise<void> {
   }
 
   // Quick smoke-test new endpoints
-  const smokeTests = await fetchMultiple(["/markets", "/whale-alerts", "/multichain/stats"]);
+  const { data: smokeTests, rateLimited: smokeRl } = await fetchMultiple(["/markets", "/whale-alerts", "/multichain/stats"]);
   checks.endpoint_markets = smokeTests["/markets"] ? "ok" : "unreachable";
   checks.endpoint_whale_alerts = smokeTests["/whale-alerts"] ? "ok" : "unreachable";
   checks.endpoint_multichain = smokeTests["/multichain/stats"] ? "ok" : "unreachable";
+  if (smokeRl) checks.rate_limited = `${smokeRl.path} (retry in ${smokeRl.retryAfter}s)`;
 
   const allOk = health.ok && checks.api_status === "healthy";
   out(
@@ -143,13 +149,17 @@ async function doctor(): Promise<void> {
 }
 
 async function pulse(): Promise<void> {
-  const raw = await fetchMultiple([
+  const { data: raw, rateLimited } = await fetchMultiple([
     "/dog-rune/stats",
     "/markets",
     "/metrics/realized-cap",
     "/forensic/summary",
     "/metrics/utxo-age",
   ]);
+  if (rateLimited) {
+    out("blocked", "rate_limited", { retry_after_seconds: rateLimited.retryAfter }, `Rate limited on ${rateLimited.path}. Retry after ${rateLimited.retryAfter}s.`);
+    return;
+  }
 
   const stats = raw["/dog-rune/stats"] as Record<string, unknown> | null;
   const marketsData = raw["/markets"] as Record<string, unknown> | null;
@@ -241,10 +251,14 @@ async function pulse(): Promise<void> {
 }
 
 async function whales(): Promise<void> {
-  const raw = await fetchMultiple([
+  const { data: raw, rateLimited } = await fetchMultiple([
     "/whale-alerts",
     "/dog-rune/top-holders",
   ]);
+  if (rateLimited) {
+    out("blocked", "rate_limited", { retry_after_seconds: rateLimited.retryAfter }, `Rate limited on ${rateLimited.path}. Retry after ${rateLimited.retryAfter}s.`);
+    return;
+  }
 
   const whaleData = raw["/whale-alerts"] as Record<string, unknown> | null;
   const topHoldersData = raw["/dog-rune/top-holders"] as Record<string, unknown> | null;
@@ -306,10 +320,14 @@ async function whales(): Promise<void> {
 }
 
 async function diamond(): Promise<void> {
-  const raw = await fetchMultiple([
+  const { data: raw, rateLimited } = await fetchMultiple([
     "/forensic/summary",
     "/forensic/profiles?limit=10&pattern=diamond_paws",
   ]);
+  if (rateLimited) {
+    out("blocked", "rate_limited", { retry_after_seconds: rateLimited.retryAfter }, `Rate limited on ${rateLimited.path}. Retry after ${rateLimited.retryAfter}s.`);
+    return;
+  }
 
   const summary = raw["/forensic/summary"] as Record<string, unknown> | null;
   const profilesRaw = raw["/forensic/profiles?limit=10&pattern=diamond_paws"];
@@ -359,10 +377,14 @@ async function diamond(): Promise<void> {
 }
 
 async function airdrop(): Promise<void> {
-  const raw = await fetchMultiple([
+  const { data: raw, rateLimited } = await fetchMultiple([
     "/airdrop/summary",
     "/airdrop/recipients?limit=10",
   ]);
+  if (rateLimited) {
+    out("blocked", "rate_limited", { retry_after_seconds: rateLimited.retryAfter }, `Rate limited on ${rateLimited.path}. Retry after ${rateLimited.retryAfter}s.`);
+    return;
+  }
 
   const summary = raw["/airdrop/summary"] as Record<string, unknown> | null;
   const recipientsRaw = raw["/airdrop/recipients?limit=10"];
@@ -405,11 +427,15 @@ async function airdrop(): Promise<void> {
 }
 
 async function lthSth(): Promise<void> {
-  const raw = await fetchMultiple([
+  const { data: raw, rateLimited } = await fetchMultiple([
     "/metrics/utxo-age",
     "/metrics/holder-concentration",
     "/metrics/supply-profit-loss",
   ]);
+  if (rateLimited) {
+    out("blocked", "rate_limited", { retry_after_seconds: rateLimited.retryAfter }, `Rate limited on ${rateLimited.path}. Retry after ${rateLimited.retryAfter}s.`);
+    return;
+  }
 
   const utxoAge = raw["/metrics/utxo-age"] as Record<string, unknown> | null;
   const concentration = raw["/metrics/holder-concentration"] as Record<string, unknown> | null;
@@ -469,10 +495,14 @@ async function lthSth(): Promise<void> {
 }
 
 async function markets(): Promise<void> {
-  const raw = await fetchMultiple([
+  const { data: raw, rateLimited } = await fetchMultiple([
     "/markets",
     "/price/kraken",
   ]);
+  if (rateLimited) {
+    out("blocked", "rate_limited", { retry_after_seconds: rateLimited.retryAfter }, `Rate limited on ${rateLimited.path}. Retry after ${rateLimited.retryAfter}s.`);
+    return;
+  }
 
   const marketsData = raw["/markets"] as Record<string, unknown> | null;
   const krakenRaw = raw["/price/kraken"] as Record<string, unknown> | null;
@@ -523,10 +553,14 @@ async function markets(): Promise<void> {
 }
 
 async function multichain(): Promise<void> {
-  const raw = await fetchMultiple([
+  const { data: raw, rateLimited } = await fetchMultiple([
     "/multichain/stats",
     "/multichain/holders?limit=10",
   ]);
+  if (rateLimited) {
+    out("blocked", "rate_limited", { retry_after_seconds: rateLimited.retryAfter }, `Rate limited on ${rateLimited.path}. Retry after ${rateLimited.retryAfter}s.`);
+    return;
+  }
 
   const statsData = raw["/multichain/stats"] as Record<string, unknown> | null;
   const holdersData = raw["/multichain/holders?limit=10"] as Record<string, unknown> | null;
