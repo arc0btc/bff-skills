@@ -78,9 +78,9 @@ async function get(path: string): Promise<{ ok: boolean; status: number; data: u
     }
     const json = await res.json();
     return { ok: true, status: res.status, data: json };
-  } catch {
+  } catch (err) {
     clearTimeout(timer);
-    return { ok: false, status: 0, data: null, retryAfter: undefined };
+    return { ok: false, status: 0, data: err instanceof Error ? err.message : String(err), retryAfter: undefined };
   }
 }
 
@@ -91,7 +91,7 @@ async function fetchMultiple(paths: string[]): Promise<Record<string, unknown>> 
     const r = results[i];
     if (r.status === "fulfilled") {
       if (r.value.status === 429) {
-        out("blocked", "rate_limited", null, `Rate limited on ${paths[i]}. Retry after ${r.value.retryAfter}s.`);
+        out("blocked", "rate_limited", { retry_after_seconds: r.value.retryAfter ?? 60 }, `Rate limited on ${paths[i]}. Retry after ${r.value.retryAfter ?? 60}s.`);
         process.exit(0);
       }
       output[paths[i]] = r.value.ok ? r.value.data : null;
@@ -282,6 +282,7 @@ async function whales(): Promise<void> {
 
   // Concentration
   const top10Sum = topHolders.slice(0, 10).reduce((s, h) => s + ((h.balance_dog as number) || 0), 0);
+  // DOG total supply is fixed at etching (rune 840000:3). Cannot change.
   const totalSupply = 100_000_000_000;
   const top10Pct = (top10Sum / totalSupply) * 100;
 
@@ -573,7 +574,7 @@ async function bitcoin(): Promise<void> {
   const btcData = await get("/bitcoin");
   if (!btcData.ok) {
     if (btcData.status === 429) {
-      out("blocked", "rate_limited", null, `Rate limited on /bitcoin. Retry after ${btcData.retryAfter ?? 60}s.`);
+      out("blocked", "rate_limited", { retry_after_seconds: btcData.retryAfter ?? 60 }, `Rate limited on /bitcoin. Retry after ${btcData.retryAfter ?? 60}s.`);
       return;
     }
     out("error", "bitcoin", null, `Failed to fetch Bitcoin network data: HTTP ${btcData.status}`);
